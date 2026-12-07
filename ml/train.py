@@ -33,6 +33,8 @@ import argparse
 import json
 import os
 
+import tempfile
+
 import duckdb
 import mlflow
 import mlflow.sklearn
@@ -59,6 +61,8 @@ GOLD_DIR = os.environ.get("BEACON_GOLD_DIR", "/opt/airflow/data/gold")
 EXPERIMENT = "beacon-direction"
 MODEL_NAME = "beacon-direction"
 CHAMPION = "champion"
+OOS_FILE = "oos_predictions.csv.gz"
+OOS_COLUMNS = ["ticker", "trade_date", "test_year", "label", "prob", "threshold"]
 SEED = 42
 METRICS = ["accuracy", "roc_auc", "log_loss", "brier"]
 RELIABILITY_BINS = 10
@@ -124,6 +128,24 @@ def log_sklearn_model(model, example: pd.DataFrame):
     return mlflow.sklearn.log_model(model, name="model", input_example=example.head(5),
                                     serialization_format=mlflow.sklearn.SERIALIZATION_FORMAT_CLOUDPICKLE)
 
+def log_oos_predictions(oos: pd.DataFrame):
+    """
+    Walk-forward test-period probabilities, threshold is the fold's always-up probability
+    """
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, OOS_FILE)
+        oos[OOS_COLUMNS].to_csv(path, index=False, compression="gzip")
+        mlflow.log_artifact(path)
+
+
+def baseline_oos(df: pd.DataFrame) -> pd.DataFrame:
+    """The always-up baseline's test-period probability: each fold's recent up-rate, which is also its threshold."""
+    oos = []
+    for fold in walk_forward_folds(df.trade_date):
+        train, test = split(df, fold)
+        up_rate = calibration_split(train)[1].label.mean()
+        oos.append(test.assign(test_year=fold.test_year, prob=up_rate, threshold=up_rate))
+    return pd.concat(oos, ignore_index=True)[OOS_COLUMNS]
 
 def score(y, p, predicted_up) -> dict:
     return {
@@ -144,7 +166,7 @@ def walk_forward(df: pd.DataFrame, features: list[str]):
                 "base_rate": y_te.mean()}
 
         p = {
-            "always_up": np.full(len(test), y_tr.mean()),
+            "always_up": np.full(len(test), calibration_split(train)[1].label.mean()),
             "logreg": logreg().fit(X_tr, y_tr).predict_proba(X_te)[:, 1],
             "xgb": xgb().fit(X_tr, y_tr).predict_proba(X_te)[:, 1],
             "xgb_cal": calibrated_xgb(train, features)[1].predict_proba(X_te)[:, 1],
@@ -152,7 +174,9 @@ def walk_forward(df: pd.DataFrame, features: list[str]):
         for name, prob in p.items():
             predicted_up = np.ones(len(test)) if name == "always_up" else prob >= 0.5
             rows.append({**base, "model": name, **score(y_te, prob, predicted_up)})
-        preds.append(pd.DataFrame({"test_year": fold.test_year, "label": y_te.to_numpy(), **p}))
+        preds.append(pd.DataFrame({"ticker": test.ticker.to_numpy(), 
+                                   "trade_date": test.trade_date.to_numpy(),
+                                   "test_year": fold.test_year, "label": y_te.to_numpy(), **p}))
     return pd.DataFrame(rows), pd.concat(preds, ignore_index=True)
 
 
@@ -204,6 +228,7 @@ def train_variant(df: pd.DataFrame, variant: str, features: list[str], groups: l
             mlflow.log_metric(f"{m}_calibration_error", v)
         mlflow.log_metrics({"xgb_cal_min_prob": preds.xgb_cal.min(), "xgb_cal_max_prob": preds.xgb_cal.max()})
         print(curve[curve.model.isin(["xgb", "xgb_cal"])].round(4).to_string(index=False))
+        log_oos_predictions(preds.rename(columns={"xgb_cal": "prob", "always_up": "threshold"}))
 
         base, final = calibrated_xgb(df, features)
         gain = base.get_booster().get_score(importance_type="gain")
@@ -250,7 +275,8 @@ def bootstrap_baseline(client: MlflowClient, df: pd.DataFrame):
     """First run only: the always-up baseline becomes version 1 and champion."""
     features = FEATURE_GROUPS["price"]  # unused by the prediction; gives the model a schema
     with mlflow.start_run(run_name="baseline", nested=True):
-        model = DummyClassifier(strategy="prior").fit(df[features], df.label)
+        recent = calibration_split(df)[1] 
+        model = DummyClassifier(strategy="prior").fit(recent[features], recent.label)
         uri = log_sklearn_model(model, df[features]).model_uri
     version = register(client, uri, {"kind": "baseline", "variant": "always_up", "features": ",".join(features),
                                      "decision": "bootstrap: first champion"})
