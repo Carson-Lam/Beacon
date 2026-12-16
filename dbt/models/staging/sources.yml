@@ -53,3 +53,18 @@ sources:
         meta:
           delta_path: ../data/silver/sentiment/aggregates
           external_location: "delta_scan('../data/silver/sentiment/aggregates')"
+      
+      - name: predictions
+        meta:
+          delta_path: ../data/silver/predictions
+          external_location: "delta_scan('../data/silver/predictions')"
+
+      - name: unusual_activity_crypto
+        meta:
+          delta_path: ../data/silver/unusual_activity/crypto
+          external_location: "delta_scan('../data/silver/unusual_activity/crypto')"
+
+      - name: unusual_activity_equities
+        meta:
+          delta_path: ../data/silver/unusual_activity/equities
+          external_location: "delta_scan('../data/silver/unusual_activity/equities')"
