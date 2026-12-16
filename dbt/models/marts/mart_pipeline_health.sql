@@ -11,6 +11,9 @@
     ('equities_historical',  '"date"'),
     ('sentiment_scored',     '"timestamp"'),
     ('sentiment_aggregates', 'computed_at'),
+    ('predictions',          'scored_at'),
+    ('unusual_activity_crypto',   'window_start'),
+    ('unusual_activity_equities', 'window_start'),
 ] %}
 
 with per_table as (

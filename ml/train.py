@@ -271,7 +271,7 @@ def register(client: MlflowClient, model_uri: str, tags: dict):
     return version
 
 
-def bootstrap_baseline(client: MlflowClient, df: pd.DataFrame):
+def bootstrap_baseline(client: MlflowClient, df: pd.DataFrame, threshold: float):
     """First run only: the always-up baseline becomes version 1 and champion."""
     features = FEATURE_GROUPS["price"]  # unused by the prediction; gives the model a schema
     with mlflow.start_run(run_name="baseline", nested=True):
@@ -279,13 +279,13 @@ def bootstrap_baseline(client: MlflowClient, df: pd.DataFrame):
         model = DummyClassifier(strategy="prior").fit(recent[features], recent.label)
         uri = log_sklearn_model(model, df[features]).model_uri
     version = register(client, uri, {"kind": "baseline", "variant": "always_up", "features": ",".join(features),
-                                     "decision": "bootstrap: first champion"})
+                                     "threshold": f"{threshold:.6f}", "decision": "bootstrap: first champion"})
     client.set_registered_model_alias(MODEL_NAME, CHAMPION, version.version)
     print(f"Registered the always-up baseline as version {version.version} and champion")
     return client.get_model_version(MODEL_NAME, version.version)
 
 
-def gate(client: MlflowClient, variants: pd.DataFrame, champion, degraded: bool) -> dict:
+def gate(client: MlflowClient, variants: pd.DataFrame, champion, degraded: bool, threshold: float) -> dict:
     """Registers the candidate variant and promotes it only if it passes ml/promotion.decide."""
     mean_ll = dict(zip(variants.variant, variants.xgb_cal_log_loss_mean))
     candidate = variants.set_index("variant").loc[pick_candidate(mean_ll, list(VARIANTS))]
@@ -297,7 +297,7 @@ def gate(client: MlflowClient, variants: pd.DataFrame, champion, degraded: bool)
     version = register(client, candidate.model_uri, {
         "kind": "xgb_cal", "variant": candidate.name, "features": candidate.features,
         "gate_log_loss": f"{candidate.xgb_cal_log_loss_mean:.6f}", "always_up_log_loss": f"{always_up:.6f}",
-        "degraded": degraded, "decision": ("promoted: " if decision.promote else "not promoted: ") + decision.reason,
+        "threshold": f"{threshold:.6f}", "degraded": degraded, "decision": ("promoted: " if decision.promote else "not promoted: ") + decision.reason,
     })
     if decision.promote:
         client.set_registered_model_alias(MODEL_NAME, CHAMPION, version.version)
@@ -321,7 +321,7 @@ def main():
     if missing:
         raise ValueError(f"Null values in model features {missing}; mart_model_features should filter these")
     groups = {g: cols[::2] if degraded else cols for g, cols in FEATURE_GROUPS.items()}
-
+    threshold = float(calibration_split(df)[1].label.mean()) # always-up probaablity used by backtest
     client = MlflowClient()
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name="train-degraded" if degraded else "train"):
@@ -333,7 +333,7 @@ def main():
             "calibration_sessions": CALIBRATION_SESSIONS, "seed": SEED,
             **{f"xgb_{k}": v for k, v in XGB_PARAMS.items()},
         })
-        champion = champion_version(client) or bootstrap_baseline(client, df)
+        champion = champion_version(client) or bootstrap_baseline(client, df, threshold)
 
         variants = pd.DataFrame([
             train_variant(df, name, [c for g in gs for c in groups[g]], gs) for name, gs in VARIANTS.items()
@@ -342,7 +342,7 @@ def main():
         print("\n== variants")
         print(variants.drop(columns=["features", "model_uri"]).round(4).to_string(index=False))
 
-        result = gate(client, variants, champion, degraded)
+        result = gate(client, variants, champion, degraded, threshold)
         mlflow.log_dict(result, "promotion.json")
         mlflow.set_tags({"promoted": result["promoted"], "promotion_reason": result["reason"],
                          "champion_version": result["champion_version"]})
@@ -350,6 +350,8 @@ def main():
         mlflow.log_metric("edge_vs_always_up", result["always_up_log_loss"] - result["candidate_log_loss"])
         print("\n== promotion")
         print(json.dumps(result, indent=2))
+        print(f"[GATE] {'PROMOTED' if result['promoted'] else 'NOT PROMOTED (expected outcome, run succeeded)'}: "
+              f"{result['reason']}. Champion is v{result['champion_version']}")
 
 
 if __name__ == "__main__":
