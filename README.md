@@ -78,6 +78,7 @@ beacon/
 │   └── Dockerfile
 ├── consumers/                  # Standalone Python consumers
 │   └── sentiment_scorer/       # FinBERT scoring: sentiment.scored + aggregates
+├── rag/                        # Document store: rag_chunks + shared embedding module
 ├── airflow/
 │   ├── dags/                   # historical_backfill, daily_refresh, lakehouse_maintenance
 │   └── Dockerfile
@@ -198,8 +199,10 @@ python -m pytest
 CI (`.github/workflows/ci.yml`) runs three required checks on every push and PR: 
 - `lint` (flake8)
 - `test` (pytest with
-coverage)
+coverage) *
 - `dbt` (`dbt build` against fixture Delta tables)
+
+*`tests/test_rag_store.py` needs Postgres with pgvector. Run `set BEACON_TEST_PG_DSN=postgresql://beacon:beacon@localhost:5433/beacon` after your stack is set up
 
 ## Architectural Decision Records
 
