@@ -77,16 +77,46 @@ services:
     volumes:
       - ./spark:/opt/spark-apps
       - ./data:/opt/spark-data
-
+  
+  # postgres + pgvector w airflow db and beacon db (rag chunks)
   postgres-airflow:
-    image: postgres:15
+    image: pgvector/pgvector:0.8.2-pg15-trixie
     container_name: beacon-postgres-airflow
     environment:
       POSTGRES_USER: airflow
       POSTGRES_PASSWORD: airflow
       POSTGRES_DB: airflow
+    ports:
+      - "5433:5432"  # avoid local port conflicts by opening 5433 as well
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      retries: 10
     volumes:
       - airflow_pg_data:/var/lib/postgresql/data
+    
+  beacon-db-init:
+    image: pgvector/pgvector:0.8.2-pg15-trixie
+    container_name: beacon-db-init
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres-airflow
+      PGUSER: airflow
+      PGPASSWORD: airflow
+    volumes:
+      - ./rag/schema.sql:/schema.sql:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        psql -d airflow -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'beacon'" | grep -q 1 || psql -d airflow -c "CREATE ROLE beacon LOGIN PASSWORD 'beacon'"
+        psql -d airflow -tAc "SELECT 1 FROM pg_database WHERE datname = 'beacon'" | grep -q 1 || psql -d airflow -c "CREATE DATABASE beacon OWNER beacon"
+        psql -d beacon -c "REVOKE CONNECT ON DATABASE beacon FROM PUBLIC" -c "REVOKE CONNECT ON DATABASE airflow FROM PUBLIC"
+        psql -d beacon -c "CREATE EXTENSION IF NOT EXISTS vector"
+        PGUSER=beacon PGPASSWORD=beacon psql -v ON_ERROR_STOP=1 -d beacon -f /schema.sql
+        echo 'beacon database ready.'
 
   airflow-init:
     build: ./airflow
