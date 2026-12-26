@@ -1,7 +1,7 @@
 """
-Shared write path into rag_chunks: chunk -> header -> embed -> replace.
+Toolbox with function to split text into chunks and turn them into embeddings
 
-index_document chunks filings, news, and posts
+index_document function chunks filings, news, and posts
 
 Chunks:
 - up to 400 bge tokens (~50 tokens overlap)
