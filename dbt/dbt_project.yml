@@ -33,3 +33,4 @@ seeds:
         yfinance_symbol: varchar
         stocktwits_symbol: varchar
         live: boolean
+        cik: varchar  
