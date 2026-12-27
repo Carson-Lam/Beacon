@@ -26,7 +26,7 @@ Beacon is a real-time financial market intelligence platform that ingests live m
 
 **Current stack:**
 - **Ingestion:** Alpaca Markets WebSocket (equities + crypto), StockTwits REST polling → Apache Kafka 
-- **Topics:** `market.equities`, `market.crypto`, `sentiment.stocktwits`, `sentiment.scored` (1 partition each)
+- **Topics:** `market.equities`, `market.crypto`, `sentiment.stocktwits`, `sentiment.scored`, `news.raw`
 - **Processing:** PySpark Structured Streaming, FinBERT sentiment scoring
 - **Orchestration:** Apache Airflow 
 - **Storage:** Delta Lake medallion (bronze/silver/gold), dbt-core, DuckDB warehouse 
@@ -70,6 +70,7 @@ beacon/
 │   ├── equities/               # Alpaca WebSocket → market.equities
 │   ├── crypto/                 # Alpaca WebSocket → market.crypto
 │   ├── stocktwits/             # StockTwits REST poll → sentiment.stocktwits
+│   ├── news/                   # Alpaca news WebSocket  → news.raw
 │   └── reddit/                 # PRAW → sentiment.reddit (inactive)
 ├── spark/                     
 │   ├── consumers/              # Structured Streaming jobs: OHLCV bars + indicators
@@ -77,8 +78,9 @@ beacon/
 │   ├── indicators/             # SMA, RSI, Bollinger Bands, MACD
 │   └── Dockerfile
 ├── consumers/                  # Standalone Python consumers
+│   ├── rag_embedder/           # news.raw + sentiment.scored 
 │   └── sentiment_scorer/       # FinBERT scoring: sentiment.scored + aggregates
-├── rag/                        # Document store: rag_chunks + shared embedding module
+├── rag/                        # Document store: rag_chunks, embedding, chunking, SEC filing ingest
 ├── airflow/
 │   ├── dags/                   # historical_backfill, daily_refresh, lakehouse_maintenance
 │   └── Dockerfile
@@ -171,9 +173,23 @@ python consumers/sentiment_scorer/consumer.py
 ```
 The Reddit producer (`producers/reddit/`) is implemented but inactive. Reddit rejected the API access request (see ADR-003). 
 
-**First run is slower.** FinBERT runs on CPU and downloads ~440MB of model weights from the HuggingFace Hub on first launch. 
-
 Scored posts are published to (`sentiment.scored`) and written to (`data/silver/sentiment/scored/`). Aggregates are written every 60 seconds to (`data/silver/sentiment/aggregates/`).
+
+**6b. Run the news + document-store pipeline**
+
+Needs `postgres-airflow` and `beacon-db-init` up. Run each in its own terminal from the repository's root.
+```bash
+# Live news producer w Alpaca 
+pip install -r producers/news/requirements.txt
+python producers/news/producer.py
+
+# Backfills 6 mo of news history to the same topic
+python producers/news/producer.py --backfill 183
+
+# Embedder (reads news.raw + sentiment.scored, writes rag_chunks)
+pip install -r consumers/rag_embedder/requirements.txt
+python consumers/rag_embedder/consumer.py
+```
 
 **7. Run the Airflow DAGs**
 ```bash
@@ -188,6 +204,7 @@ UI accessible at http://localhost:8082 (Login: 'admin' / 'admin'). Trigger `hist
 | `lakehouse_maintenance` | `0 2 * * *` | Compacts small files and removes unreferenced files older than 7 days |
 | `dbt_transform` | `0 19 * * 1-5` | Waits for `daily_refresh`, then `dbt build` (models + tests) and regenerates docs |
 | `daily_refresh` | `0 18 * * 1-5` | EOD reconciliation. The day that just closed validated against stored history|
+| `filings_ingest` | `30 18 * * 1-5` | New 8-K / 10-Q / 10-K sections for live equities into `rag_chunks`|
 
 ## Testing
 
