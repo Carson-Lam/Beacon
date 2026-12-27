@@ -131,6 +131,10 @@ services:
       AIRFLOW__CORE__DEFAULT_TIMEZONE: America/New_York
       MLFLOW_TRACKING_URI: http://mlflow:5000
       GIT_PYTHON_REFRESH: quiet
+      BEACON_PG_DSN: postgresql://beacon:beacon@postgres-airflow:5432/beacon
+      EDGAR_IDENTITY: ${EDGAR_IDENTITY:-}  # from .env
+      EDGAR_LOCAL_DATA_DIR: /opt/airflow/data/_edgar  # edgartools caches;
+      EDGAR_CACHE_DIR: /opt/airflow/data/_edgar/cache
     entrypoint: /bin/bash
     command:
       - -c
@@ -171,6 +175,7 @@ services:
       - ./data:/opt/airflow/data
       - ./dbt:/opt/airflow/dbt 
       - ./ml:/opt/airflow/ml:ro
+      - ./rag:/opt/airflow/rag:ro
     command: scheduler
 
   dbt:

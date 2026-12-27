@@ -11,7 +11,7 @@ from rag import embed
 class FakeModel:
     max_seq_length = 8
 
-    def tokenizer(self, texts):
+    def tokenizer(self, texts, **kwargs):
         return {"input_ids": [t.split() for t in texts]}
 
     def encode(self, texts, **kwargs):
