@@ -91,8 +91,7 @@ def replace_document(conn: psycopg.Connection, source: str, doc_id: str, ticker:
                      rows: list[dict]) -> None:
     """
     Swap all chunks of one document for one ticker in a single transaction.
-    Re-runs and article updates replace rather than duplicate, and a shorter new
-    version leaves no stale chunks behind. Readers see the old or the new version, never a mix.
+    Useful for when the consumer crashes or the article updates
     """
     with conn.transaction():
         conn.execute("DELETE FROM rag_chunks WHERE source = %s AND doc_id = %s AND ticker = %s",
