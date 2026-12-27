@@ -36,9 +36,10 @@ def load(name: str):
     return model
 
 
-def token_counts(texts: list[str]) -> list[int]:
-    """Tokens the model sees per text w special tokens included"""
-    return [len(ids) for ids in load(configured_model()).tokenizer(texts)["input_ids"]]
+def token_counts(texts: list[str], special_tokens: bool = True) -> list[int]:
+    """Tokens the model sees per text"""
+    tokenizer = load(configured_model()).tokenizer
+    return [len(ids) for ids in tokenizer(texts, add_special_tokens=special_tokens)["input_ids"]]
 
 
 def embed_documents(texts: list[str]) -> np.ndarray:

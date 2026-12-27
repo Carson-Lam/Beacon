@@ -1,0 +1,3 @@
+-r ../../rag/requirements.txt
+kafka-python
+python-dotenv
