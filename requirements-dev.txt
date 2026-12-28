@@ -11,3 +11,4 @@ httpx==0.28.1
 deltalake==0.25.5 
 psycopg[binary]==3.3.10
 pgvector==0.5.1
+edgartools==6.7.0 

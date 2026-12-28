@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
 );
 
 -- HNSW index for embedding using cosine distance for NN search
+ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS finbert_label text; -- ALTER rather than create table so existing db picks it up
 CREATE INDEX IF NOT EXISTS rag_chunks_embedding_hnsw
     ON rag_chunks USING hnsw (embedding vector_cosine_ops);
 

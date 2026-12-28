@@ -7,6 +7,8 @@ services:
     image: confluentinc/cp-kafka:7.6.0
     container_name: beacon-kafka
     restart: on-failure
+    volumes:
+      - kafka_data:/var/lib/kafka/data  # Bugfix 28/2/26: topics survive container recreation
     ports:
       - "9092:9092"  
     environment:
@@ -42,6 +44,7 @@ services:
       kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic market.crypto --partitions 1 --replication-factor 1
       kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic sentiment.stocktwits --partitions 1 --replication-factor 1
       kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic sentiment.scored --partitions 1 --replication-factor 1
+      kafka-topics --create --if-not-exists --bootstrap-server kafka:29092 --topic news.raw --partitions 1 --replication-factor 1
       echo 'Topics created.'
       "
     restart: on-failure
@@ -130,6 +133,10 @@ services:
       AIRFLOW__CORE__DEFAULT_TIMEZONE: America/New_York
       MLFLOW_TRACKING_URI: http://mlflow:5000
       GIT_PYTHON_REFRESH: quiet
+      BEACON_PG_DSN: postgresql://beacon:beacon@postgres-airflow:5432/beacon
+      EDGAR_IDENTITY: ${EDGAR_IDENTITY:-}  # from .env
+      EDGAR_LOCAL_DATA_DIR: /opt/airflow/data/_edgar  # edgartools caches;
+      EDGAR_CACHE_DIR: /opt/airflow/data/_edgar/cache
     entrypoint: /bin/bash
     command:
       - -c
@@ -170,6 +177,7 @@ services:
       - ./data:/opt/airflow/data
       - ./dbt:/opt/airflow/dbt 
       - ./ml:/opt/airflow/ml:ro
+      - ./rag:/opt/airflow/rag:ro
     command: scheduler
 
   dbt:
@@ -221,3 +229,4 @@ services:
 
 volumes:
   airflow_pg_data:
+  kafka_data:

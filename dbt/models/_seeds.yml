@@ -17,3 +17,5 @@ seeds:
       - {name: yfinance_symbol, data_tests: [not_null, unique]}
       - {name: stocktwits_symbol, data_tests: [not_null, unique]}
       - {name: live, data_tests: [not_null]}
+      - name: cik
+        description: 10 digit zero-padded SEC company id

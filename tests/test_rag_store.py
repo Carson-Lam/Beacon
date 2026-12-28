@@ -14,8 +14,9 @@ import numpy as np
 import psycopg
 import pytest
 
-from rag import store
+from rag import embed, store
 from rag.embed import DEFAULT_MODEL, DIM, EmbeddingModelMismatch
+from rag.ingest import index_document
 
 DSN = os.environ.get("BEACON_TEST_PG_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="BEACON_TEST_PG_DSN not set")
@@ -94,3 +95,18 @@ def test_model_mismatch(conn, monkeypatch):
 
     with pytest.raises(EmbeddingModelMismatch, match="all-MiniLM-L6-v2"):
         store.search(conn, "q", "AAPL", "news", k=4)
+
+def test_reindexing_updated_article(conn, monkeypatch):
+    """Should replace old article leaving no tails"""
+    monkeypatch.setattr(embed, "token_counts", lambda texts, special_tokens=True: [len(t.split()) for t in texts])
+    monkeypatch.setattr(embed, "embed_documents", lambda texts: [Q] * len(texts))
+    original = " ".join(f"Sentence {i} about the recall." for i in range(400)) 
+    update = "Correction: the recall covers one model."
+
+    for body in (original, update):
+        index_document(conn, source="news", doc_id="n1", tickers=["TSLA", "AAPL"], published_at=PUBLISHED,
+                       url=None, title="Recall", sections={None: body})
+
+    rows = conn.execute("SELECT ticker, chunk_no, text FROM rag_chunks ORDER BY ticker").fetchall()
+    assert [(r["ticker"], r["chunk_no"]) for r in rows] == [("AAPL", 0), ("TSLA", 0)]
+    assert all(r["text"] == "Recall\n" + update for r in rows)
