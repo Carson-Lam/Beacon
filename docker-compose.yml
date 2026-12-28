@@ -7,6 +7,8 @@ services:
     image: confluentinc/cp-kafka:7.6.0
     container_name: beacon-kafka
     restart: on-failure
+    volumes:
+      - kafka_data:/var/lib/kafka/data  # Bugfix 28/2/26: topics survive container recreation
     ports:
       - "9092:9092"  
     environment:
@@ -227,3 +229,4 @@ services:
 
 volumes:
   airflow_pg_data:
+  kafka_data:
