@@ -10,6 +10,7 @@ whilst searching the index. rag.retrieve calls search() once per source
 """
 
 import os
+from datetime import datetime
 
 import psycopg
 from pgvector.psycopg import register_vector
@@ -20,15 +21,16 @@ from rag.embed import EmbeddingModelMismatch, configured_model, embed_query
 SOURCES = ("filing", "news", "post")
 
 # Find a chunk closest in meaning to a question (matching rows, closest cosine distance)
+# with date bounds in the WHERE clause so we only get chunks before the as_of parameter
 SEARCH_SQL = """
     SELECT id, source, doc_id, ticker, published_at, url, title, form, section, chunk_no, text,
         finbert_label, embedding <=> %(q)s AS distance
     FROM rag_chunks
     WHERE ticker = %(ticker)s AND source = %(source)s
+      AND published_at > %(since)s AND published_at <= %(as_of)s 
     ORDER BY embedding <=> %(q)s
     LIMIT %(k)s
 """
-
 # Save a chunk
 INSERT_SQL = """
     INSERT INTO rag_chunks (source, doc_id, ticker, published_at, url, title, form, section,
@@ -53,8 +55,9 @@ def stored_models(conn: psycopg.Connection, ticker: str, source: str) -> set[str
     return {r["embed_model"] for r in rows}
 
 
-def search(conn: psycopg.Connection, query: str, ticker: str, source: str, k: int) -> list[dict]:
-    """Top-k chunks for one ticker and source"""
+def search(conn: psycopg.Connection, query: str, ticker: str, source: str, k: int, *,
+           since: datetime, as_of: datetime) -> list[dict]:
+    """Top-k chunks for one ticker and source, published in (since, as_of]"""
     if source not in SOURCES:
         raise ValueError(f"source must be one of {SOURCES}, got {source!r}")
 
@@ -68,7 +71,8 @@ def search(conn: psycopg.Connection, query: str, ticker: str, source: str, k: in
             f"BEACON_EMBED_MODEL is {model!r} but {ticker}/{source} rows were embedded with "
             f"{sorted(stored)}. Fix the setting or re-embed those rows.")
 
-    params = {"q": embed_query(query), "ticker": ticker, "source": source, "k": k}
+    params = {"q": embed_query(query), "ticker": ticker, "source": source, "k": k,
+              "since": since, "as_of": as_of}
     return conn.execute(SEARCH_SQL, params).fetchall()
 
 def assert_single_model(conn: psycopg.Connection) -> None:
