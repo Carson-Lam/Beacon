@@ -7,7 +7,7 @@ Each test builds rag/schema.sql in a scratch schema and drops it afterwards
 
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -17,12 +17,14 @@ import pytest
 from rag import embed, store
 from rag.embed import DEFAULT_MODEL, DIM, EmbeddingModelMismatch
 from rag.ingest import index_document
+from rag.retrieve import retrieve
 
 DSN = os.environ.get("BEACON_TEST_PG_DSN")
 pytestmark = pytest.mark.skipif(not DSN, reason="BEACON_TEST_PG_DSN not set")
 
 SCHEMA_SQL = Path(__file__).resolve().parent.parent / "rag" / "schema.sql"
 PUBLISHED = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+WINDOW = {"since": PUBLISHED - timedelta(days=1), "as_of": PUBLISHED + timedelta(days=1)}
 
 
 def unit(v):
@@ -64,7 +66,7 @@ def test_ticker_filter(conn):
     insert(conn, [("AAPL", unit(Q + 0.5 * np.eye(DIM)[1]), "a1"),
                   ("MSFT", Q, "m1")]) 
 
-    rows = store.search(conn, "q", "AAPL", "news", k=4)
+    rows = store.search(conn, "q", "AAPL", "news", k=4, **WINDOW)
 
     assert [r["ticker"] for r in rows] == ["AAPL"]
 
@@ -79,13 +81,13 @@ def test_filter_index_scan(conn):
     # Force the HNSW plan
     for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
         conn.execute(f"SET {setting} = off")
-    plan = conn.execute("EXPLAIN " + store.SEARCH_SQL, {"q": Q, "ticker": "TGT", "source": "news", "k": 4})
+    plan = conn.execute("EXPLAIN " + store.SEARCH_SQL, {"q": Q, "ticker": "TGT", "source": "news", "k": 4, **WINDOW})
     assert "rag_chunks_embedding_hnsw" in str(plan.fetchall())
 
-    assert len(store.search(conn, "q", "TGT", "news", k=4)) == 4
+    assert len(store.search(conn, "q", "TGT", "news", k=4, **WINDOW)) == 4
 
     conn.execute("SET hnsw.iterative_scan = off") # force the filter to be applied after the index scan
-    assert len(store.search(conn, "q", "TGT", "news", k=4)) < 4
+    assert len(store.search(conn, "q", "TGT", "news", k=4, **WINDOW)) < 4
 
 
 def test_model_mismatch(conn, monkeypatch):
@@ -94,7 +96,7 @@ def test_model_mismatch(conn, monkeypatch):
     monkeypatch.setattr(store, "embed_query", lambda text: pytest.fail("query embedded before the check"))
 
     with pytest.raises(EmbeddingModelMismatch, match="all-MiniLM-L6-v2"):
-        store.search(conn, "q", "AAPL", "news", k=4)
+        store.search(conn, "q", "AAPL", "news", k=4, **WINDOW)
 
 def test_reindexing_updated_article(conn, monkeypatch):
     """Should replace old article leaving no tails"""
@@ -110,3 +112,15 @@ def test_reindexing_updated_article(conn, monkeypatch):
     rows = conn.execute("SELECT ticker, chunk_no, text FROM rag_chunks ORDER BY ticker").fetchall()
     assert [(r["ticker"], r["chunk_no"]) for r in rows] == [("AAPL", 0), ("TSLA", 0)]
     assert all(r["text"] == "Recall\n" + update for r in rows)
+
+def test_point_in_time(conn):
+    """Make sure only articles published before as_of are used to explain query"""
+    insert(conn, [("TSLA", Q, "seen")])
+    hour = timedelta(hours=1)
+
+    def ids(as_of):
+        return [r["doc_id"] for r in retrieve(conn, "why did TSLA move", "TSLA", "news", as_of, days=3)]
+
+    assert ids(PUBLISHED + hour) == ["seen"]
+    assert ids(PUBLISHED - hour) == []
+    assert ids(PUBLISHED + timedelta(days=4)) == []  # older than the window
