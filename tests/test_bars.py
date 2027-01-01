@@ -12,6 +12,8 @@ from pyspark.sql import SparkSession
 
 from common.bars import ohlcv_bars  
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="PySpark 3.5.1 worker crashes on Windows; CI runs these")
+
 TRADES = "symbol string, price double, size double, timestamp timestamp"
 
 

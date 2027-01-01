@@ -5,7 +5,7 @@ that turns a natural language question, parses it, gathers relevant sources, and
 Search can only go back as far as as_of
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from rag import store
