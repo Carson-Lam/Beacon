@@ -1,6 +1,6 @@
 """
-Point-in-time retrieval for the research graph that turns a natural language question, parses it, 
-gathers relevant sources, and writes a note.
+Function toolbox for point-in-time retrieval for the research graph 
+that turns a natural language question, parses it, gathers relevant sources, and writes a note.
 
 Search can only go back as far as as_of
 """

@@ -225,7 +225,32 @@ services:
       - ./api:/app/api:ro
       - ./ml:/app/ml:ro      # ml.backtest for POST /backtest
       - ./data:/app/data:ro
+      - ./config:/app/config:ro  # symbol mapping for /unusual-activity
     command: ["python", "-m", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+    # Cited research notes. Separate from api so a slow or rate-limited LLM can't take down /signals
+  research:
+    build: ./research
+    container_name: beacon-research
+    depends_on:
+      api:
+        condition: service_started
+      beacon-db-init:
+        condition: service_completed_successfully
+    environment:
+      BEACON_API_URL: http://api:8000
+      BEACON_PG_DSN: postgresql://beacon:beacon@postgres-airflow:5432/beacon
+      # from .env
+      BEACON_GENERATOR_PROVIDER: ${BEACON_GENERATOR_PROVIDER:-}  
+      BEACON_GENERATOR_MODEL: ${BEACON_GENERATOR_MODEL:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./research:/app/research:ro
+      - ./rag:/app/rag:ro
+      - ./config:/app/config:ro
+    command: ["python", "-m", "uvicorn", "research.main:app", "--host", "0.0.0.0", "--port", "8001"]
 
 volumes:
   airflow_pg_data:
