@@ -162,7 +162,7 @@ def directives(sentences: list[dict]) -> list[dict]:
 
 
 def cited_items(sentences: list[dict], evidence: list[dict]) -> list[dict]:
-    """Return the headline, link and date of what the note cited"""
+    """Collect the citation IDs and return the headline, link and date of what the note cited"""
     cited = {c for s in sentences for c in s["citations"]}
     return [{**{k: e[k] for k in ("id", "source", "title", "url")}, "published_at": when(e["published_at"])}
             for e in evidence if e["id"] in cited]
