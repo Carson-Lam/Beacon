@@ -2,7 +2,7 @@
 Contract tests for api/main.py against fixed gold Parquet and a fixed silver Delta table
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import duckdb
@@ -100,6 +100,46 @@ def test_signals_before_inference(client, tmp_path, monkeypatch):
     r = client.get("/signals/AAPL")
     assert r.status_code == 404 and "not run" in r.json()["detail"]
 
+def test_signal_as_of(client):
+    before = {"as_of": (SCORED - timedelta(minutes=1)).isoformat()}
+    assert client.get("/signals/AAPL", params={"as_of": SCORED.isoformat()}).status_code == 200
+    assert client.get("/signals/AAPL", params=before).status_code == 404
+    assert client.get("/signals/AAPL", params={"as_of": "2026-02-26T12:00:00"}).status_code == 422  
+
+def utc(df, col):
+    return df.assign(**{col: pd.to_datetime(df[col], utc=True).astype("datetime64[us, UTC]")})
+
+def test_unusual_activity_asof(client, tmp_path):
+    assert client.get("/unusual-activity/TSLA").json()["bars"] == []  # nothing flagged yet
+    starts = ["2026-02-24T15:00", "2026-02-26T15:30", "2026-02-26T15:31"]
+    df = pd.DataFrame({"symbol": "TSLA", "window_start": starts, "close": 400.0, "volume": 1e5,
+                       "volume_z": [3.5, 6.273, np.nan], "move_z": [np.nan, -4.418, 5.0],
+                       "reasons": ["volume", "volume,move", "move"],
+                       "window_date": [pd.Timestamp(s).date() for s in starts]})
+    write_deltalake(str(tmp_path / "silver/unusual_activity/equities"),
+                    pa.Table.from_pandas(utc(df, "window_start"), preserve_index=False),
+                    partition_by=["symbol", "window_date"])
+
+    def bars(as_of, **params):
+        return client.get("/unusual-activity/tsla", params={"as_of": as_of, **params}).json()["bars"]
+
+    assert [(b["volume_z"], b["move_z"]) for b in bars("2026-02-26T15:31:30Z")] == [(6.273, -4.418)]
+    assert [b["reasons"] for b in bars("2026-02-26T15:32:00Z", days=4)] == ["move", "volume,move", "volume"]
+    assert client.get("/unusual-activity/GOOGL").status_code == 404  # in the universe but not streamed
+
+
+def test_sentiment_asof(client, tmp_path):
+    assert client.get("/sentiment/BTC").status_code == 404
+    df = pd.DataFrame({"ticker": "BTC", "computed_at": ["2026-02-26T15:00", "2026-02-26T16:00"],
+                       "mention_count_24h": [100, 140], "bullish_ratio": [np.nan, 0.6],
+                       "velocity_1h_vs_24h_avg": [1.0, 2.0]})
+    write_deltalake(str(tmp_path / "silver/sentiment/aggregates"),
+                    pa.Table.from_pandas(utc(df, "computed_at"), preserve_index=False), partition_by=["ticker"])
+
+    first = client.get("/sentiment/btc", params={"as_of": "2026-02-26T15:30:00Z"}).json()
+    assert first["mention_count_24h"] == 100 and first["bullish_ratio"] is None
+    assert client.get("/sentiment/BTC", params={"as_of": "2026-02-26T17:00:00Z"}).json()["mention_count_24h"] == 140
+    assert client.get("/sentiment/BTC", params={"as_of": "2026-02-28T00:00:00Z"}).status_code == 404 
 
 def test_features_returns_lates(client):
     body = client.get("/features/AAPL").json()

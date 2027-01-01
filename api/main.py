@@ -21,15 +21,16 @@ Storage access (API doesnt contends with dbt_transform):
 
 import os
 import time
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 import duckdb
 import pandas as pd
 from deltalake import DeltaTable
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import AwareDatetime, BaseModel, Field
 
+from config.universe import load_universe
 from ml.backtest import DEFAULT_COST_BPS, backtest
 
 MODEL_NAME = "beacon-direction"
@@ -83,13 +84,15 @@ class Signal(BaseModel):
 
 
 @app.get("/signals/{symbol}", response_model=Signal, tags=["signals"])
-def get_signal(symbol: str):
-    """Latest prediction model_inference wrote for one equity."""
+def get_signal(symbol: str, as_of: AwareDatetime | None = None):
+    """Latest prediction model_inference wrote for one equity or the latest known at as_of."""
     symbol = symbol.upper()
     path = f"{silver_dir()}/predictions"
     if not DeltaTable.is_deltatable(path):
         raise HTTPException(404, "No predictions yet: model_inference has not run")
     rows = DeltaTable(path).to_pyarrow_table(filters=[("symbol", "=", symbol)]).to_pandas()
+    if as_of:
+        rows = rows[rows.scored_at <= as_of]
     if rows.empty:
         raise HTTPException(404, f"No prediction for {symbol} ")
     r = rows.sort_values(["trade_date", "scored_at"]).iloc[-1]
@@ -100,6 +103,71 @@ def get_signal(symbol: str):
         probability=None if no_edge else float(r.probability), base_rate=float(r.threshold),
         model_version=int(r.model_version), model_kind=str(r.model_kind), scored_at=r.scored_at,
     )
+
+# ---- /unusual-activity and /sentiment ----------------------------------------------------
+
+class UnusualBar(BaseModel):
+    window_start: datetime = Field(description="Start of the flagged 1-minute bar, UTC")
+    close: float
+    volume: float
+    volume_z: float | None = Field(description="Volume against the same minute of prior sessions")
+    move_z: float | None = Field(description="Log return against earlier returns in the same session")
+    reasons: str = Field(description="volume, move or both")
+
+
+class UnusualActivity(BaseModel):
+    symbol: str
+    since: datetime
+    as_of: datetime
+    bars: list[UnusualBar]
+
+
+@app.get("/unusual-activity/{symbol}", response_model=UnusualActivity, tags=["signals"])
+def get_unusual_activity(symbol: str, as_of: AwareDatetime | None = None, days: int = Query(1, ge=1, le=30)):
+    """1-minute bars flagged in the days before as_of w the newest first"""
+    symbol = symbol.upper()
+    row = next((r for r in load_universe(live=True) if r["ticker"] == symbol), None)
+    if row is None:
+        raise HTTPException(404, f"{symbol} is not streamed")
+    as_of = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    since = as_of - timedelta(days=days)
+    asset = "crypto" if row["asset_class"] == "crypto" else "equities"
+    path = f"{silver_dir()}/unusual_activity/{asset}"
+    if not DeltaTable.is_deltatable(path):
+        return UnusualActivity(symbol=symbol, since=since, as_of=as_of, bars=[])
+    df = DeltaTable(path).to_pyarrow_table(filters=[
+        ("symbol", "=", row["alpaca_symbol"].replace("/", "-")), 
+        ("window_date", ">=", since.date())]).to_pandas()
+    start = pd.to_datetime(df.window_start, utc=True)
+    known = (start > since) & (start + pd.Timedelta(minutes=1) <= as_of)  # a bar is known once it closes
+    df = df.assign(window_start=start)[known].sort_values("window_start", ascending=False)
+    return UnusualActivity(symbol=symbol, since=since, as_of=as_of, bars=[
+        UnusualBar(**{c: clean(r[c]) for c in UnusualBar.model_fields}) for _, r in df.iterrows()])
+
+
+class Sentiment(BaseModel):
+    symbol: str
+    computed_at: datetime
+    mention_count_24h: int
+    bullish_ratio: float | None = Field(description="positive / (positive + negative) FinBERT labels")
+    velocity_1h_vs_24h_avg: float | None
+
+
+@app.get("/sentiment/{symbol}", response_model=Sentiment, tags=["signals"])
+def get_sentiment(symbol: str, as_of: AwareDatetime | None = None):
+    """Latest rolling 24h aggregate in the day before as_of"""
+    symbol = symbol.upper()
+    as_of = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    path = f"{silver_dir()}/sentiment/aggregates"
+    if not DeltaTable.is_deltatable(path):
+        raise HTTPException(404, "No sentiment aggregates yet")
+    df = DeltaTable(path).to_pyarrow_table(filters=[
+        ("ticker", "=", symbol), ("computed_at", ">", as_of - timedelta(days=1)),
+        ("computed_at", "<=", as_of)]).to_pandas()
+    if df.empty:
+        raise HTTPException(404, f"No sentiment for {symbol} in the 24h before {as_of:%Y-%m-%d %H:%M} UTC")
+    r = df.sort_values("computed_at").iloc[-1]
+    return Sentiment(symbol=symbol, **{c: clean(r[c]) for c in Sentiment.model_fields if c != "symbol"})
 
 
 # ---- /features --------------------------------------------------------------------------
