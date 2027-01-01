@@ -80,7 +80,8 @@ beacon/
 ├── consumers/                  # Standalone Python consumers
 │   ├── rag_embedder/           # news.raw + sentiment.scored 
 │   └── sentiment_scorer/       # FinBERT scoring: sentiment.scored + aggregates
-├── rag/                        # Document store: rag_chunks, embedding, chunking, SEC filing ingest
+├── rag/                        # Document store, point-in-time retrieval, research graph (LangGraph)
+├── research/                   # Research service: POST /research (SSE)
 ├── airflow/
 │   ├── dags/                   # historical_backfill, daily_refresh, lakehouse_maintenance
 │   └── Dockerfile
@@ -205,6 +206,15 @@ UI accessible at http://localhost:8082 (Login: 'admin' / 'admin'). Trigger `hist
 | `dbt_transform` | `0 19 * * 1-5` | Waits for `daily_refresh`, then `dbt build` (models + tests) and regenerates docs |
 | `daily_refresh` | `0 18 * * 1-5` | EOD reconciliation. The day that just closed validated against stored history|
 | `filings_ingest` | `30 18 * * 1-5` | New 8-K / 10-Q / 10-K sections for live equities into `rag_chunks`|
+
+**8. Run the research service**
+
+Set the generator variables and `GROQ_API_KEY` in `.env` first. The service exits at startup if one is missing. Get your Groq API key [here](https://console.groq.com/keys).
+```bash
+docker compose up -d --build research
+curl -N -X POST http://localhost:8001/research -H "Content-Type: application/json" -d "{\"question\": \"why did TSLA move\", \"as_of\": \"2026-12-22\"}"
+```
+Streams one `step` event per graph node, then a `result` event with the cited note. A date in `as_of` means that whole trading day in New York. 
 
 ## Testing
 
