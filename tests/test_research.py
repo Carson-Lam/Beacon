@@ -38,9 +38,9 @@ API = {
 }
 # Fake Documents
 DOCS = {
-    "filing": [{"source": "filing", "title": "Tesla 10-Q", "url": "https://sec.gov/1", "text": "Margins fell.",
+    "filing": [{"id": 459, "source": "filing", "title": "Tesla 10-Q", "url": "https://sec.gov/1", "text": "Margins fell.",
                 "published_at": datetime(2026, 10, 22, tzinfo=timezone.utc)}],
-    "news": [{"source": "news", "title": "Tesla recall", "url": "https://news/1", "text": "Tesla recalls cars.",
+    "news": [{"id": 5746, "source": "news", "title": "Tesla recall", "url": "https://news/1", "text": "Tesla recalls cars.",
               "published_at": datetime(2026, 12, 22, 15, 20, tzinfo=timezone.utc)}],
     "post": [],
 }

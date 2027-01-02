@@ -138,7 +138,7 @@ def pipeline_evidence(facts: dict) -> list[dict]:
 
 
 def number(items: list[dict]) -> list[dict]:
-    return [{"id": f"E{n}", **item} for n, item in enumerate(items, start=1)]
+        return [{**item, "id": f"E{n}"} for n, item in enumerate(items, start=1)]
 
 
 def check_citations(sentences: list[dict], evidence: list[dict]) -> tuple[list[dict], int]:
