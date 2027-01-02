@@ -49,6 +49,9 @@ def gold_dir() -> str:
 def silver_dir() -> str:
     return os.environ.get("BEACON_SILVER_DIR", "/app/data/silver")
 
+# Bugfix 1/1/27: The unusual-activity table is only written when a bar is flagged, so it may not exist yet
+def has_table(path: str) -> bool:
+    return os.path.isdir(f"{path}/_delta_log")
 
 def query_gold(sql: str, params: list | None = None) -> pd.DataFrame:
     """In-memory DuckDB over gold Parquet, retried once in case dbt is rewriting the file."""
@@ -88,7 +91,7 @@ def get_signal(symbol: str, as_of: AwareDatetime | None = None):
     """Latest prediction model_inference wrote for one equity or the latest known at as_of."""
     symbol = symbol.upper()
     path = f"{silver_dir()}/predictions"
-    if not DeltaTable.is_deltatable(path):
+    if not has_table(path):
         raise HTTPException(404, "No predictions yet: model_inference has not run")
     rows = DeltaTable(path).to_pyarrow_table(filters=[("symbol", "=", symbol)]).to_pandas()
     if as_of:
@@ -133,7 +136,7 @@ def get_unusual_activity(symbol: str, as_of: AwareDatetime | None = None, days: 
     since = as_of - timedelta(days=days)
     asset = "crypto" if row["asset_class"] == "crypto" else "equities"
     path = f"{silver_dir()}/unusual_activity/{asset}"
-    if not DeltaTable.is_deltatable(path):
+    if not has_table(path):
         return UnusualActivity(symbol=symbol, since=since, as_of=as_of, bars=[])
     df = DeltaTable(path).to_pyarrow_table(filters=[
         ("symbol", "=", row["alpaca_symbol"].replace("/", "-")), 
@@ -159,7 +162,7 @@ def get_sentiment(symbol: str, as_of: AwareDatetime | None = None):
     symbol = symbol.upper()
     as_of = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
     path = f"{silver_dir()}/sentiment/aggregates"
-    if not DeltaTable.is_deltatable(path):
+    if not has_table(path):
         raise HTTPException(404, "No sentiment aggregates yet")
     df = DeltaTable(path).to_pyarrow_table(filters=[
         ("ticker", "=", symbol), ("computed_at", ">", as_of - timedelta(days=1)),

@@ -79,7 +79,7 @@ def score(model, rows: pd.DataFrame, features: list[str], champion, threshold: f
 def write_predictions(df: pd.DataFrame, path: str = PREDICTIONS) -> dict:
     """MERGE on (symbol, trade_date)"""
     table = pa.Table.from_pandas(df, preserve_index=False)
-    if not DeltaTable.is_deltatable(path):
+    if not has_table(path):
         write_deltalake(path, table)
         return {"num_target_rows_inserted": len(df), "num_target_rows_updated": 0}
     return (
