@@ -10,6 +10,7 @@ collect_evidence -> synthesize response (LLM) -> verify citations -> assemble re
 - Synthesize is skipped if collect_evidence shows nothing
 """
 
+import logging
 from datetime import datetime, timedelta
 from typing import Callable, TypedDict
 
@@ -19,6 +20,7 @@ from rag import evidence as ev
 from rag.llm import LLMError
 from rag.retrieve import LOOKBACK_DAYS, MARKET_TZ, MOVE_LOOKBACK_DAYS, resolve_as_of
 
+log = logging.getLogger(__name__) # Logging to see what gets removed
 INTENTS = ["why_moved", "filings", "general", "advisory", "out_of_scope"]
 RECENT_DAYS = 4  # default unusual-activity window spanning a long weekend
 MAX_ATTEMPTS = 2
@@ -207,6 +209,9 @@ def build_graph(llm, api: Callable[[str, dict], dict | None], search: Callable[.
 
     def verify(state: State) -> dict:
         kept, uncited = ev.check_citations(state["sentences"], state["evidence"])
+        if uncited: # specify why removed
+            log.warning("removed %d of %d sentences, evidence ids %s, draft: %s", uncited, len(state["sentences"]),
+                        [e["id"] for e in state["evidence"]], state["sentences"])
         hits = ev.directives(kept)
         if hits and state["attempts"] < MAX_ATTEMPTS:
             return {"hits": [h["text"] for h in hits]}
